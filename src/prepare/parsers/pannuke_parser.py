@@ -1,28 +1,78 @@
+import os
+import cv2 as cv
 import numpy as np
 from typing import Iterator
-from .base import BaseParser, CellFeature
+from skimage import io
+from .base import BaseParser, TileFeature
 
 class PannukeParser(BaseParser):
     """
-    针对 Pannuke 数据集的特异性解析器。
-    【5】细胞_组织分割_检测数据集.csv 记录为"多分类细胞质mask"。
+    针对 Pannuke 数据集的特异性解析器。能将图像及其多类别细胞掩码融合成一个TileFeature。
     """
     def __init__(self, data_root: str):
         super().__init__(data_root)
-        # 初始化读取器等...
+        self.dataset_name = "pannuke"
 
-    def parse_image(self, image_id: str) -> Iterator[CellFeature]:
-        # 伪代码：解析 Pannuke 的 Mask 逻辑
-        print(f"[PannukeParser] 正在解析图像 {image_id} 的 Mask 掩码寻找轮廓...")
+    def parse_image(self, image_id: str) -> Iterator[TileFeature]:
+        img_path = os.path.join(self.data_root, "Images", f"{image_id}.png")
+        mask_path = os.path.join(self.data_root, "Masks", f"{image_id}.npy")
         
-        # 假设我们在此提取出了 2 个细胞
-        for mock_cell_idx in range(2):
-            yield CellFeature(
-                dataset_name="pannuke",
-                image_id=image_id,
-                cell_id=mock_cell_idx,
-                x=np.random.randint(0, 500), # 提取出的细胞中心 X 坐标
-                y=np.random.randint(0, 500), # 提取出的细胞中心 Y 坐标
-                gt_label=np.random.randint(0, 5), # Pannuke有5类细胞
-                roi_image="img_patch_buffer..." # 切下来的小块
-            )
+        if not os.path.exists(img_path) or not os.path.exists(mask_path):
+            print(f"[PannukeParser] 跳过 {image_id}，未找到对应图或掩码。")
+            return
+
+        print(f"[PannukeParser] 正在解析图像和掩码: {image_id}")
+        image_array = io.imread(img_path) # (256, 256, 3)
+        anno = np.load(mask_path, allow_pickle=True)[()]
+        
+        inst_map = anno['inst_map']
+        type_map = anno['type_map']
+        
+        cell_ids = []
+        xs = []
+        ys = []
+        gt_labels = []
+
+        # 根据潘多克预处理逻辑获取细胞质心位置
+        num_classes = 5
+        pid_list = np.unique(inst_map)[1:] # 忽略背景 0
+        for pid in pid_list:
+            src = ((inst_map == pid) * 255).astype(np.uint8)
+            contours = cv.findContours(src, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE)[0]
+            if not contours:
+                continue
+            cnt = max(contours, key=cv.contourArea)
+            
+            M = cv.moments(cnt)
+            if M['m00']:
+                cx = int(M['m10'] / M['m00'])
+                cy = int(M['m01'] / M['m00'])
+            else:
+                dist = cv.distanceTransform(src, cv.DIST_L1, 3)
+                if dist.max() == 0:
+                    cx, cy = np.argwhere(src > 0)[0, [1, 0]].tolist()
+                else:
+                    cx, cy = np.argwhere(dist == dist.max())[0, [1, 0]].tolist()
+            
+            # 使用质心位置对应的 type_map 获取 GT 标签
+            cls = type_map[cy, cx]
+            if cls > 0:
+                cell_ids.append(int(pid))
+                xs.append(cx)
+                ys.append(cy)
+                gt_labels.append(int(cls - 1)) # PanNuke原始类别从1-5，转化为0-4
+
+        if not cell_ids:
+            return
+
+        yield TileFeature(
+            dataset_name=self.dataset_name,
+            image_id=image_id,
+            image_array=image_array,
+            inst_map=inst_map,
+            type_map=type_map,
+            cell_ids=cell_ids,
+            xs=xs,
+            ys=ys,
+            gt_labels=gt_labels
+        )

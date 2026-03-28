@@ -6,7 +6,7 @@ class DuckDBWriter:
     统一下层 DuckDB 持久化引擎。
     直接用 Numpy 阵列作为参数入库，抛弃多余的中转框架。
     """
-    def __init__(self, db_path: str = "memory"):
+    def __init__(self, db_path: str = ":memory:"):
         self.con = duckdb.connect(db_path)
         # 初始化目标评估用表
         self.con.execute("""
