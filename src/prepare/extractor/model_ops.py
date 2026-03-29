@@ -1,4 +1,5 @@
 import os
+from dotenv import load_dotenv
 import sys
 import numpy as np
 import cv2 as cv
@@ -25,6 +26,7 @@ class FeatureExtractor:
     预训练特征提取器，集成了 CTransPath (视觉) 和 XCellFormer (交互与分类)。
     """
     def __init__(self, model_name: str = "XCellFormer", use_stain_norm: bool = False, stain_norm_type: str = "Lung"):
+        load_dotenv()
         self.model_name = model_name
         self.dim = 7 # 最终分类输出特征维度
         self.device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
@@ -37,7 +39,7 @@ class FeatureExtractor:
         
         # 1. 初始化 CTransPath (细胞形态理解骨干)
         self.ctran = ctranspath()
-        ctran_weight_path = "/home/yjb/MedLabel-Vipa/ctranspath-weight/ctranspath.pth"
+        ctran_weight_path = os.getenv("CTRAN_WEIGHT_PATH")
         if os.path.exists(ctran_weight_path):
             adaptive_load_ctranspath(self.ctran, ctran_weight_path, self.device)
             print("✅ CTransPath 实装权重已通过适配器加载。")
@@ -55,7 +57,7 @@ class FeatureExtractor:
             output_dim=20,
             use_large_vit=False  # 根据之前结论已废除大 ViT
         )
-        xcell_weight_path = "/home/yjb/MedLabel-Vipa/ctranspath-weight/xcellformer.pth"
+        xcell_weight_path = os.getenv("XCELL_WEIGHT_PATH")
         if os.path.exists(xcell_weight_path):
             self._load_weights(self.xcellformer, xcell_weight_path)
             print("✅ XCellFormer 实装权重已加载。")

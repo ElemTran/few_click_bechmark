@@ -60,6 +60,7 @@ class RecallEngine:
     cluster_min_size: int = 5
     threshold_min_calibration_samples: int = 10
     active_learning_pool_factor: int = 2
+    model_override: PredictionModel | None = None
 
     def select_model(
         self,
@@ -73,6 +74,9 @@ class RecallEngine:
         n : 当前 label 的样本数
         has_other : 是否有其他 label 的负样本
         """
+        if self.model_override is not None:
+            return self.model_override
+
         # SVM 需要负样本
         if has_other and n >= SVMModel.min_samples():
             return SVMModel()

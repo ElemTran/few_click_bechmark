@@ -6,6 +6,6 @@ dist/
 wheels/
 *.egg-info
 *.parquet
-
+*.log
 # Virtual environments
 .venv

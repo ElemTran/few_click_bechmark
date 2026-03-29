@@ -38,9 +38,12 @@ class SVMModel(PredictionModel):
     def name() -> str:
         return 'svm'
 
-    def __init__(self) -> None:
+    def __init__(self, kernel: str = 'rbf', C: float = 1.0, gamma: str | float = 'scale') -> None:
         # 当前 label 生命周期内缓存训练模型，供校准阶段复用。
         self._clf: SVC | None = None
+        self.kernel = kernel
+        self.C = C
+        self.gamma = gamma
 
     def predict_label(
         self,
@@ -78,7 +81,13 @@ class SVMModel(PredictionModel):
         # TODO: 当单 label 样本规模增大到千级以上时，评估改为
         # decision_function + 轻量 sigmoid 映射，避免 probability=True 的额外开销。
         # 训练 SVM
-        clf = SVC(kernel='rbf', probability=True, random_state=42)
+        clf = SVC(
+            kernel=self.kernel,
+            C=self.C,
+            gamma=self.gamma,
+            probability=True,
+            random_state=42,
+        )
         clf.fit(x_train, y_train)
         self._clf = clf
 

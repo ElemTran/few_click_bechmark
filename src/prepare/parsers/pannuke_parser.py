@@ -1,7 +1,7 @@
 import os
 import cv2 as cv
 import numpy as np
-from typing import Iterator
+from typing import Iterator, List
 from skimage import io
 from .base import BaseParser, TileFeature
 
@@ -12,6 +12,31 @@ class PannukeParser(BaseParser):
     def __init__(self, data_root: str):
         super().__init__(data_root)
         self.dataset_name = "pannuke"
+
+    def collect_all_image_ids(self) -> List[str]:
+        """
+        自动发现数据目录下所有配套的图像和掩码 ID。
+        搜索 Images/*.png 并检查对应的 Masks/*.npy 是否存在。
+        """
+        img_dir = os.path.join(self.data_root, "Images")
+        mask_dir = os.path.join(self.data_root, "Masks")
+        
+        if not os.path.exists(img_dir):
+            print(f"[PannukeParser] 警告：图像目录不存在 {img_dir}")
+            return []
+            
+        # 搜索所有 .png 结尾的文件作为潜在 ID
+        all_ids = [f[:-4] for f in os.listdir(img_dir) if f.endswith(".png")]
+        
+        valid_ids = []
+        for iid in all_ids:
+            # 确认配套的掩码 npy 存在
+            m_path = os.path.join(mask_dir, f"{iid}.npy")
+            if os.path.exists(m_path):
+                valid_ids.append(iid)
+                
+        print(f"[PannukeParser] 共发现 {len(valid_ids)} 个配套有效的图像数据对。")
+        return sorted(valid_ids)
 
     def parse_image(self, image_id: str) -> Iterator[TileFeature]:
         img_path = os.path.join(self.data_root, "Images", f"{image_id}.png")

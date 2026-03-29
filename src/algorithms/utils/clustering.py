@@ -56,11 +56,11 @@ def maybe_split_clusters(
         km = KMeans(n_clusters=k, n_init='auto', random_state=42)
         labels = km.fit_predict(vectors)
 
-        # 检查是否所有簇都有足够样本
-        _, counts = np.unique(labels, return_counts=True)
-        if np.min(counts) < min_cluster_size:
+        # 检查是否所有簇都有足够样本，且至少有两个簇
+        u_labels, counts = np.unique(labels, return_counts=True)
+        if len(u_labels) < 2 or np.min(counts) < min_cluster_size:
             continue
-
+            
         score = float(silhouette_score(vectors, labels))
         if score > best_score:
             best_score = score

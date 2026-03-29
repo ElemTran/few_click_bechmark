@@ -75,10 +75,12 @@ class PrototypeModel(PredictionModel):
         cluster_max_k: int = 3,
         cluster_min_silhouette: float = 0.3,
         cluster_min_size: int = 5,
+        metric_class_name: str | None = None,
     ) -> None:
         self.cluster_max_k = cluster_max_k
         self.cluster_min_silhouette = cluster_min_silhouette
         self.cluster_min_size = cluster_min_size
+        self.metric_class_name = metric_class_name
 
     def predict_label(
         self,
@@ -108,7 +110,17 @@ class PrototypeModel(PredictionModel):
 
         for i, cluster_vecs in enumerate(clusters):
             n_cluster = len(cluster_vecs)
-            metric = select_metric(n_cluster)
+            
+            # Metric 选择：强制指定 vs 自动路由
+            metric: DistanceMetric | None = None
+            if self.metric_class_name:
+                for cls in _METRIC_REGISTRY:
+                    if cls.name() == self.metric_class_name:
+                        metric = cls()
+                        break
+            
+            if metric is None:
+                metric = select_metric(n_cluster)
 
             if metric is None:
                 continue
