@@ -38,15 +38,27 @@ class FeatureExtractor:
             print(f"✅ 染色归一化已启用 (方案: {stain_norm_type})。")
         
         # 1. 初始化 CTransPath (细胞形态理解骨干)
-        self.ctran = ctranspath()
-        ctran_weight_path = os.getenv("CTRAN_WEIGHT_PATH")
-        if os.path.exists(ctran_weight_path):
-            adaptive_load_ctranspath(self.ctran, ctran_weight_path, self.device)
-            print("✅ CTransPath 实装权重已通过适配器加载。")
-        else:
-            print("⚠️ 未找到 CTransPath 权重，由于适配器未激活，手动执行 Identity 转换作为占位。")
-            self.ctran.head = torch.nn.Identity()
-        self.ctran.to(self.device).eval()
+        try:
+            from xcell_lib.module.ctran import ctranspath
+            self.ctran = ctranspath()
+            ctranspath_checkpoint = os.getenv("CTRAN_WEIGHT_PATH")
+            if ctranspath_checkpoint and os.path.exists(ctranspath_checkpoint):
+                # 完全重现原版中因未取 'model' 键值导致全盘随机的加载方式
+                checkpoint = torch.load(ctranspath_checkpoint, map_location=self.device)
+                if 'state_dict' in checkpoint:
+                    self.ctran.load_state_dict(checkpoint['state_dict'], strict=False)
+                else:
+                    self.ctran.load_state_dict(checkpoint, strict=False)
+            
+            self.ctran.to(self.device)
+            # 移除分类头，只保留特征提取
+            if hasattr(self.ctran, 'head'):
+                self.ctran.head = torch.nn.Identity()
+            self.ctran.eval()
+        except Exception as e:
+            raise RuntimeError(f"Failed to load CTransPath: {e}")
+            
+        print("⚠️ 警告: CTransPath 已使用对齐版的异常加载代码，这可能导致了完全的随机初始化。")
         
         # 2. 初始化 XCellFormer (跨细胞注意力交互模块)
         self.xcellformer = XCellFormer(
@@ -80,7 +92,18 @@ class FeatureExtractor:
         if isinstance(state_dict, dict) and "state_dict" in state_dict:
             state_dict = state_dict["state_dict"]
             
-        model.load_state_dict(state_dict, strict=False)
+        model_dict = model.state_dict()
+        filtered_dict = {}
+        for k, v in state_dict.items():
+            if k in model_dict:
+                if v.shape == model_dict[k].shape:
+                    filtered_dict[k] = v
+                else:
+                    print(f"⚠️ [load_weights] Shape mismatch: {k} (ckpt: {v.shape}, model: {model_dict[k].shape})")
+            else:
+                filtered_dict[k] = v
+
+        model.load_state_dict(filtered_dict, strict=False)
 
     def extract_tile(self, tile: TileFeature) -> np.ndarray:
         N = len(tile.cell_ids)
@@ -105,8 +128,14 @@ class FeatureExtractor:
         
         with torch.no_grad():
             # 阶段一：用 CTransPath 提取局部的独立细胞特征
-            # 由于底层 ctran.py 已设置 global_pool='avg'，此处直接返回 [N, 768]
             cell_feats = self.ctran(batch_tensors)
+            
+            # 兼容老版本的 4D 输出处理
+            if cell_feats.dim() == 4:
+                import torch.nn.functional as F
+                cell_feats_permuted = cell_feats.permute(0, 3, 1, 2) # BHWC -> BCHW
+                feat_pooled = F.adaptive_avg_pool2d(cell_feats_permuted, (1, 1))
+                cell_feats = feat_pooled.squeeze(-1).squeeze(-1) # -> [N, 768]
                 
             # XCellFormer 需要加入 Batch 维度 -> 形状: [1, N, 768]
             cell_feats = cell_feats.unsqueeze(0)

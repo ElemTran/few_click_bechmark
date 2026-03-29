@@ -17,6 +17,7 @@ def init_worker(gpu_queue, data_root):
     global _worker_parser, _worker_extractor
     try:
         import torch
+        torch.manual_seed(0) # 设置随机种子供子进程复现
         # 获取队列中分配的 GPU ID (阻塞等待)
         gpu_id = gpu_queue.get()
         # 控制进程仅见特定的 GPU，使用 torch 官方的 set_device，避免环境变量被延迟修改导致冲突
@@ -68,6 +69,7 @@ def process_image_task(img_id):
 
 
 def main():
+    import torch; torch.manual_seed(0) # 设置主进程随机种子
     # 必须保证 multiprocessing 安全启动，修复 CUDA runtime 初始化死锁问题
     mp.set_start_method("spawn", force=True)
     
@@ -80,6 +82,7 @@ def main():
     # 1. 在主进程初始化 Parser 仅仅用于收集任务列表
     parser_main = PannukeParser(data_root=data_root)
     target_images = parser_main.collect_all_image_ids()
+    target_images = target_images[:1000] # 按需求截断前 1000 张图用于基准验证
     
     # 主进程初始化 DuckDB 接受来自子进程的数据，因 :memory: 环境只能单进程写
     writer = DuckDBWriter() 
@@ -87,7 +90,7 @@ def main():
     # 2. 从多数据源抽取整图 Tile 级别标准化细胞数据
     # 根据用户配置：6张显卡，每张卡承担2个进程，共 12 个 Worker
     gpus_available = [0, 1, 2, 3, 4, 5]
-    workers_per_gpu = 2
+    workers_per_gpu = 4 # 加大进程数
     
     manager = mp.Manager()
     gpu_queue = manager.Queue()
@@ -138,6 +141,8 @@ def main():
     
     # 3. 数据处理完毕，全量刷出（Export）Parquet 供后续快速训练评估读取
     parquet_out = Path(os.getenv("EVALUATION_PARQUET_PATH", "/home/yjb/MedLabel-Vipa/few_click_bechmark/data/evaluation_cells_all.parquet"))
+    # 重定向输出名以保护主文件，并标记出它属于 1000随机 版
+    parquet_out = parquet_out.parent / "evaluation_cells_random_baseline_1000.parquet"
     parquet_out.parent.mkdir(parents=True, exist_ok=True)
     
     writer.export_to_parquet(str(parquet_out))
